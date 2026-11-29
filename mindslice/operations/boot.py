@@ -6,10 +6,14 @@ instructions, ``manifest()``, ``mindslice boot``), whether or not a query would 
 Otherwise it is an ordinary card: searchable, readable, and subject to lineage like any other.
 
 The boot set is each always-loaded card resolved as ``read()`` resolves it: a superseded card
-forwards to its replacement, and baselines and extensions are composed in. Its *footprint* is
-every card whose content (or lineage) decides what the set contains. Because those cards shape
-every session, a write that touches the footprint is staged for the user's approval by default
-(``write(stage=None)``), and ``apply()`` is that approval.
+forwards to its replacement, and baselines are composed in. Of its extensions only the always-loaded
+ones are composed in whole; any other extension is listed by address, title and summary
+(``listed_only``), a pointer the session reads when its topic comes up. A card that refines a
+standing rule for one project (an exception, a local detail) so does not grow every session's
+context, and is not standing memory itself. Its *footprint* is every card whose content (or
+lineage) decides what the set holds as standing memory: the listed extensions are not part of it.
+Because those cards shape every session, a write that touches the footprint is staged for the
+user's approval by default (``write(stage=None)``), and ``apply()`` is that approval.
 """
 
 from __future__ import annotations
@@ -41,17 +45,25 @@ def _card(c: dict[str, Any]) -> dict[str, Any]:
     return {"address": c["address"], "title": c["title"], "summary": c.get("summary", ""), "body": c.get("body", "")}
 
 
+def _listed(c: dict[str, Any]) -> dict[str, Any]:
+    """An extension that is not always-loaded: listed by address, title and summary, its body left to read()."""
+    return {"address": c["address"], "title": c["title"], "summary": c.get("summary", ""), "listed_only": True}
+
+
 def collect(ctx: "query._Ctx") -> tuple[list[dict[str, Any]], set[str]]:
     """``(entries, footprint)``: the rendered boot cards and every address that shapes them."""
     entries: list[dict[str, Any]] = []
     footprint: set[str] = set()
     shown: set[str] = set()
-    for row in ctx.idx.always_cards():
+    rows = ctx.idx.always_cards()
+    always = {format_address(row["mount"], row["path"]) for row in rows}
+    for row in rows:
         address = format_address(row["mount"], row["path"])
         r = query.resolve(ctx, address, max_backlinks=0, max_extensions=MAX_EXTENSIONS, bump_telemetry=False)
         baselines = r.get("baselines", [])
         extensions = r.get("extensions", [])
-        parts = [r["address"], *(b["address"] for b in baselines), *(e["address"] for e in extensions)]
+        whole = [e for e in extensions if e["address"] in always]
+        parts = [r["address"], *(b["address"] for b in baselines), *(e["address"] for e in whole)]
         footprint.update([address, *r.get("lineage_path", []), *parts])
         if all(a in shown for a in parts):
             continue  # everything it would show is already in the set (e.g. an always-loaded extension)
@@ -64,7 +76,7 @@ def collect(ctx: "query._Ctx") -> tuple[list[dict[str, Any]], set[str]]:
         if baselines:
             entry["baselines"] = [_card(b) for b in baselines]
         if extensions:
-            entry["extensions"] = [_card(e) for e in extensions]
+            entry["extensions"] = [_card(e) if e["address"] in always else _listed(e) for e in extensions]
             if r.get("total_extensions", 0) > len(extensions):
                 entry["total_extensions"] = r["total_extensions"]
         entries.append(entry)
@@ -113,6 +125,8 @@ def render_markdown(cards: Iterable[dict[str, Any]], header: str = HEADER) -> st
     out: list[str] = []
 
     def block(c: dict[str, Any], heading: str) -> None:
+        if c.get("listed_only"):
+            heading = "### Extension (summary only; read() it when its topic comes up):"
         out.append(f"{heading} {c['title']} ({c['address']})")
         for part in (c.get("summary", ""), c.get("body", "")):
             if part.strip():
@@ -160,9 +174,10 @@ def protection_reason(
     if address in footprint:
         return f"{address} is part of the always-loaded context"
     cats = ws.index.catalogs()
-    refs = list(lineage)
+    # Extending a card of the set only lists the new card under it (collect), so only supersedes counts.
+    refs = [(verb, raw) for verb, raw in lineage if verb == "supersedes"]
     for p in parsed:
-        refs += [("extends", raw) for raw in p.extends] + [("supersedes", raw) for raw in p.supersedes]
+        refs += [("supersedes", raw) for raw in p.supersedes]
     for verb, raw in refs:
         res = resolve_ref(raw, overlay.alias, cats)
         if res.resolved and res.address in footprint:

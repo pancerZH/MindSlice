@@ -6,6 +6,7 @@ import json
 
 from mindslice import FrontmatterError
 from mindslice.model.card import parse_card
+from mindslice.operations.boot import render_markdown
 from mindslice.interfaces.mcp_server import EMPTY_WORKSPACE_HINT, INSTRUCTIONS, MCPServer, startup_complete_line
 
 # What initialize sends when no card is always-loaded: the instructions, then the line saying they arrived whole.
@@ -92,6 +93,23 @@ class BootSetTests(AlwaysLoadedCase):
         cards = self.ws.boot()["cards"]
         self.assertEqual(len(cards), 1, "an always-loaded extension is shown once, under its baseline")
         self.assertEqual([e["address"] for e in cards[0]["extensions"]], ["@overlay/emoji"])
+        self.assertNotIn("listed_only", cards[0]["extensions"][0])
+
+    def test_other_extensions_are_listed_by_summary(self):
+        """An extension that is not always-loaded (a project's exception to a standing rule) is a pointer in the
+        boot set: address, title and summary, its body left to read(), which still composes it whole."""
+        self.ws.write("demo/publication", title="Demo may be public", summary="The demo repo is public.",
+                      content="- Pages come from the site branch.", extends=["@persona/tone"], stage=False)
+        [card] = self.ws.boot()["cards"]
+        self.assertEqual(card["extensions"], [{"address": "@overlay/demo/publication",
+                                               "title": "Demo may be public",
+                                               "summary": "The demo repo is public.", "listed_only": True}])
+        out = render_markdown([card])
+        self.assertIn("### Extension (summary only; read() it when its topic comes up): Demo may be public "
+                      "(@overlay/demo/publication)\n\nThe demo repo is public.", out)
+        self.assertNotIn("site branch", out)
+        read = self.ws.read("@persona/tone")
+        self.assertIn("site branch", read["extensions"][0]["body"])
 
     def test_markdown_rendering(self):
         code, out, _ = run_cli("-w", str(self.root), "boot")
@@ -110,7 +128,8 @@ class ProtectionTests(AlwaysLoadedCase):
 
     def test_changes_to_the_boot_context_are_staged(self):
         self.assert_staged(self.ws.write("prefs/lang", summary="Reply in Chinese.", load="always"), "always-loaded")
-        self.assert_staged(self.ws.write("emoji", summary="May use emoji.", extends=["@persona/tone"]), "extends @persona/tone")
+        self.assert_staged(self.ws.write("emoji", summary="May use emoji.", extends=["@persona/tone"], load="always"),
+                           "always-loaded")
         self.assert_staged(self.ws.write("v2", summary="Mira v2.", supersedes=["@persona/tone"]), "supersedes @persona/tone")
         self.assertEqual(self.boot_addresses(), ["@persona/tone"], "nothing applied yet")
         self.assertFalse(self.overlay_file("prefs/lang").exists())
@@ -118,6 +137,11 @@ class ProtectionTests(AlwaysLoadedCase):
         self.assertEqual(sorted(p["id"] for p in pending), ["emoji", "prefs/lang", "v2"])
         self.assertTrue(all(i["requires_approval"] for i in self.ws.diff()["items"]))
         self.assertEqual(len(self.ws.manifest()["staging"]["awaiting_approval"]), 3)
+        # An extension that is not always-loaded is only listed under the card it extends: not standing memory.
+        res = self.ws.write("notes/exception", summary="A project's exception.", extends=["@persona/tone"])
+        self.assertFalse(res["staged"], res)
+        res = self.ws.write("notes/exception", op="append", content="- More detail.")
+        self.assertFalse(res["staged"], res)
         # A later write to a path whose staged version is always-loaded stays staged.
         self.assert_staged(self.ws.write("prefs/lang", op="append", content="- Simplified characters."), "always-loaded")
         self.ws.write("v2", op="delete")  # forget the staged-only create
@@ -188,6 +212,7 @@ class MCPAlwaysLoadedTests(AlwaysLoadedCase):
         self.assertIn("replace the statements that are now wrong", INSTRUCTIONS)
         self.assertIn("op=replace swaps the whole body", INSTRUCTIONS)
         self.assertIn("the card of the subject it is about", INSTRUCTIONS)
+        self.assertIn("Do not copy state that its source reports on demand", INSTRUCTIONS)
         self.assertNotIn("prefer append", INSTRUCTIONS)
         self.server.handle({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}})
         self.ws.write("prefs/lang", summary="Reply in Chinese.", load="always", stage=False)
@@ -207,9 +232,9 @@ class MCPAlwaysLoadedTests(AlwaysLoadedCase):
     def test_stage_writes_mode_still_flags_approval(self):
         server = MCPServer(self.ws, stage_writes=True)
         res = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
-            "name": "write", "arguments": {"id": "emoji", "summary": "May use emoji.", "extends": ["@persona/tone"]}}})
+            "name": "write", "arguments": {"id": "v2", "summary": "Mira v2.", "supersedes": ["@persona/tone"]}}})
         payload = json.loads(res["result"]["content"][0]["text"])
-        self.assertIn("extends @persona/tone", payload["requires_approval"])
+        self.assertIn("supersedes @persona/tone", payload["requires_approval"])
 
 
 class OnboardingTests(WorkspaceTestCase):

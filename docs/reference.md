@@ -389,13 +389,16 @@ MindSlice makes these cards available without a search query. The chat app must 
 - **`mount()`** lists the always-loaded cards the new slice brings.
 
 The set is each always-loaded card resolved the way `read()` resolves it: a card superseded in
-`@overlay` gives way to its replacement, and extensions are composed in. Otherwise these cards behave
-like any other: searchable, readable, packable.
+`@overlay` gives way to its replacement, and its baselines and always-loaded extensions are composed in.
+Any other extension (say, one project's exception to a standing rule) is listed under the card by address,
+title and summary (`listed_only`), for the session to read when its topic comes up: it does not grow every
+session's context and is not standing memory. Otherwise these cards behave like any other: searchable,
+readable, packable.
 
 Because they shape every session, changes to them wait for the user. `write()` stages a change to the
 always-loaded context by default (`stage=None`) and says why in `requires_approval`: creating or
-marking a card always-loaded, editing or deleting one, or extending or superseding one (or a baseline
-composed into one). The user reviews with `mindslice diff` and approves with `mindslice apply` (or
+marking a card always-loaded, editing or deleting one (or a baseline composed into one), or
+superseding one. A card that only extends one is listed under it, not composed in, and is written directly. The user reviews with `mindslice diff` and approves with `mindslice apply` (or
 drops it with `mindslice discard`); `boot()` and `manifest()` list what is `awaiting_approval`. Over
 MCP the agent cannot opt out (`stage=false` is ignored for these cards) and has no `apply` tool. At the
 Python API or the CLI, `stage=False` / `--no-stage` writes directly: there the caller is the approver.
