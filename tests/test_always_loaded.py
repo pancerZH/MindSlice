@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
+import tomllib
 from dataclasses import replace
 
 from mindslice import FrontmatterError, MountError, Workspace
@@ -214,7 +216,8 @@ class ProjectScopeTests(AlwaysLoadedCase):
         self.assertIn("## Game rules (@game/rules)", out)
 
     def test_mount_table_keeps_the_binding(self):
-        self.assertIn(f'projects = ["{self.proj}"]', (self.root / "mounts.toml").read_text())
+        table = tomllib.loads((self.root / "mounts.toml").read_text())
+        self.assertEqual(table["mounts"][-1]["projects"], [str(self.proj)])
         mounts = {m["alias"]: m for m in self.ws.status()["mounts"]}
         self.assertEqual(mounts["@game"]["projects"], [str(self.proj)])
         self.assertNotIn("projects", mounts["@persona"])
@@ -232,7 +235,7 @@ class ProjectScopeTests(AlwaysLoadedCase):
         self.assertEqual(self.ws.table().get("@game").projects, (str(self.proj),), "a workspace bake keeps it too")
         for bad, message in (('projects = "x"', "list of directory paths"), ('projects = [""]', "list of directory paths")):
             text = (self.root / "mounts.toml").read_text()
-            (self.root / "mounts.toml").write_text(text.replace(f'projects = ["{self.proj}"]', bad))
+            (self.root / "mounts.toml").write_text(re.sub(r"^projects = .*$", lambda _: bad, text, flags=re.M))
             with self.assertRaisesRegex(MountError, message):
                 load_mounts(self.root)
             (self.root / "mounts.toml").write_text(text)
