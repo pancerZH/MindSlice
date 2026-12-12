@@ -22,7 +22,8 @@ DEFAULT_OVERLAY = {"path": "./overlay", "alias": "@overlay", "precedence": 100, 
 _MOUNTS_HEADER = (
     "MindSlice mount table.\n"
     "precedence only decides which mount wins for unqualified paths (and breaks exact score ties);\n"
-    "role is opaque provenance metadata that callers may use as a trust policy (follow_supersedes)."
+    "role is opaque provenance metadata that callers may use as a trust policy (follow_supersedes);\n"
+    "projects (optional) limits a slice's always-loaded cards to sessions inside these directories."
 )
 
 
@@ -34,13 +35,32 @@ class Mount:
     role: str
     kind: str  # "overlay" | "slice"
     root: Path  # absolute, resolved directory
+    # Directories (as written) whose sessions load this slice's always-loaded cards; empty: every session.
+    projects: tuple[str, ...] = ()
 
     @property
     def writable(self) -> bool:
         return self.kind == "overlay"
 
+    def serves(self, workspace: Path, cwd: str | os.PathLike[str]) -> bool:
+        """True when a session in ``cwd`` loads this mount's always-loaded cards."""
+        if not self.projects:
+            return True
+        here = _canonical(cwd)
+        for project in self.projects:
+            root = _canonical(_resolve_root(workspace, project))
+            try:
+                if os.path.commonpath([root, here]) == root:
+                    return True
+            except ValueError:  # different drives
+                continue
+        return False
+
     def to_toml(self) -> dict[str, Any]:
-        return {"path": self.path, "alias": self.alias, "precedence": self.precedence, "role": self.role}
+        out: dict[str, Any] = {"path": self.path, "alias": self.alias, "precedence": self.precedence, "role": self.role}
+        if self.projects:
+            out["projects"] = list(self.projects)
+        return out
 
 
 @dataclass
@@ -66,6 +86,10 @@ def _resolve_root(workspace: Path, path: str) -> Path:
     return Path(os.path.abspath(p))
 
 
+def _canonical(path: str | os.PathLike[str]) -> str:
+    return os.path.normcase(os.path.realpath(os.path.expanduser(path)))
+
+
 def _int(value: Any, what: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise MountError(f"{what}: precedence must be an integer (got {value!r})")
@@ -83,7 +107,12 @@ def _mount_from(entry: dict[str, Any], workspace: Path, kind: str, what: str) ->
     if not isinstance(role, str):
         raise MountError(f"{what}: role must be a string")
     precedence = _int(entry.get("precedence", 100 if kind == "overlay" else 50), what)
-    return Mount(alias, path, precedence, role, kind, _resolve_root(workspace, path))
+    projects = entry.get("projects", [])
+    if not isinstance(projects, list) or not all(isinstance(p, str) and p.strip() for p in projects):
+        raise MountError(f"{what}: projects must be a list of directory paths")
+    if projects and kind == "overlay":
+        raise MountError(f"{what}: projects applies to slice mounts, not the overlay")
+    return Mount(alias, path, precedence, role, kind, _resolve_root(workspace, path), tuple(projects))
 
 
 def load_mounts(workspace: Path) -> MountTable:

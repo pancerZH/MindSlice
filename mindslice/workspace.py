@@ -49,8 +49,12 @@ SLICES_DIR = "slices"
 
 
 class Workspace:
-    def __init__(self, root: str | os.PathLike[str], *, create: bool = False, lock_timeout: float = 30.0) -> None:
+    def __init__(self, root: str | os.PathLike[str], *, create: bool = False, lock_timeout: float = 30.0,
+                 cwd: str | os.PathLike[str] | None = None) -> None:
+        """``cwd``: the session's working directory, which decides the project-bound always-loaded cards
+        it loads (``projects`` in ``mounts.toml``); None: the process's current directory."""
         self.root = Path(os.path.abspath(Path(root).expanduser()))
+        self.cwd = cwd
         if not (self.root / MOUNTS_FILE).is_file():
             if not create:
                 raise WorkspaceNotFoundError(
@@ -192,7 +196,8 @@ class Workspace:
         return query.manifest(self, limit, offset, max_folders_per_mount, include_overview, include_always)
 
     def boot(self) -> dict[str, Any]:
-        """The always-loaded cards (``load = "always"``), resolved and composed, for a session's start."""
+        """The always-loaded cards (``load = "always"``), resolved and composed, for a session's start
+        in ``self.cwd`` (cards of a mount bound to other ``projects`` are left out)."""
         return boot_mod.boot(self)
 
     def search(self, query_text: str, source: str | Sequence[str] | None = None,

@@ -14,12 +14,20 @@ context, and is not standing memory itself. Its *footprint* is every card whose 
 lineage) decides what the set holds as standing memory: the listed extensions are not part of it.
 Because those cards shape every session, a write that touches the footprint is staged for the
 user's approval by default (``write(stage=None)``), and ``apply()`` is that approval.
+
+A slice mount can be bound to project directories (``projects`` in ``mounts.toml``): its
+always-loaded cards then reach only sessions whose working directory (``Workspace.cwd``, else the
+process's) lies inside one of them. A card that replaces one of them, such as an overlay edit not
+yet baked, keeps that binding. Elsewhere the card stays searchable and readable, and an extension of
+a standing card is listed by summary. The footprint still covers every always-loaded card, bound
+or not, so writes to them are staged wherever the session runs.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 from typing import TYPE_CHECKING, Any, Iterable
 
 from ..retrieval import query
@@ -50,12 +58,45 @@ def _listed(c: dict[str, Any]) -> dict[str, Any]:
     return {"address": c["address"], "title": c["title"], "summary": c.get("summary", ""), "listed_only": True}
 
 
-def collect(ctx: "query._Ctx") -> tuple[list[dict[str, Any]], set[str]]:
-    """``(entries, footprint)``: the rendered boot cards and every address that shapes them."""
+def session_dir(ws: "Workspace") -> str:
+    """The directory that decides which project-bound cards a session loads."""
+    return os.path.abspath(ws.cwd if ws.cwd is not None else os.getcwd())
+
+
+def _in_scope(ctx: "query._Ctx", rows: list[Any], cwd: str) -> list[Any]:
+    """The rows a session in ``cwd`` loads.
+
+    Rows that resolve to the same card (a slice card and the overlay card replacing it) form one
+    group; a group with a row in a project-bound mount loads only inside one of those projects.
+    """
+    bound = {m.alias: m for m in ctx.table.all() if m.projects}
+    if not bound:
+        return rows
+    final: dict[str, str] = {}
+    groups: dict[str, set[str]] = {}
+    for row in rows:
+        address = format_address(row["mount"], row["path"])
+        final[address] = query.resolve(ctx, address, max_backlinks=0, max_extensions=0,
+                                       bump_telemetry=False)["address"]
+        groups.setdefault(final[address], set()).add(row["mount"])
+    keep = {card for card, mounts in groups.items()
+            if not (scoped := [bound[m] for m in mounts if m in bound])
+            or any(m.serves(ctx.ws.root, cwd) for m in scoped)}
+    return [row for row in rows if final[format_address(row["mount"], row["path"])] in keep]
+
+
+def collect(ctx: "query._Ctx", cwd: str | None = None) -> tuple[list[dict[str, Any]], set[str]]:
+    """``(entries, footprint)``: the rendered boot cards and every address that shapes them.
+
+    With ``cwd``, only the cards a session there loads; without, every always-loaded card (the
+    write-protection footprint covers project-bound cards wherever the session runs).
+    """
     entries: list[dict[str, Any]] = []
     footprint: set[str] = set()
     shown: set[str] = set()
     rows = ctx.idx.always_cards()
+    if cwd is not None:
+        rows = _in_scope(ctx, rows, cwd)
     always = {format_address(row["mount"], row["path"]) for row in rows}
     for row in rows:
         address = format_address(row["mount"], row["path"])
@@ -101,7 +142,7 @@ def is_empty_workspace(ws: "Workspace", table: "MountTable") -> bool:
 
 def snapshot(ws: "Workspace", table: "MountTable") -> dict[str, Any]:
     """The boot set for a caller that already holds the workspace lock."""
-    entries, _ = collect(query._Ctx(ws, table, True))
+    entries, _ = collect(query._Ctx(ws, table, True), session_dir(ws))
     out: dict[str, Any] = {"cards": entries, "total": len(entries)}
     pending = pending_approval(ws)
     if pending:
@@ -189,6 +230,7 @@ __all__ = [
     "boot",
     "snapshot",
     "collect",
+    "session_dir",
     "is_empty_workspace",
     "render_markdown",
     "protection_reason",

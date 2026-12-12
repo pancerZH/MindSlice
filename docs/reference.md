@@ -68,7 +68,7 @@ for the structured result, or `--compact` for single-line JSON. Errors go to std
 
 ```text
 workspace/
-├── mounts.toml        # mount table: path, @alias, precedence, role
+├── mounts.toml        # mount table: path, @alias, precedence, role, optional projects
 ├── .bake-plan.json    # saved workspace bake review; excluded from exports
 ├── slices/            # read-only base slices (*.slice/ directories); `gc` deletes older versions
 ├── overlay/           # the only runtime write target (@overlay, precedence 100, role "runtime")
@@ -394,6 +394,28 @@ Any other extension (say, one project's exception to a standing rule) is listed 
 title and summary (`listed_only`), for the session to read when its topic comes up: it does not grow every
 session's context and is not standing memory. Otherwise these cards behave like any other: searchable,
 readable, packable.
+
+A slice that holds one project's standing rules can be limited to that project. Add `projects` to its
+entry in `mounts.toml`, by hand:
+
+```toml
+[[mounts]]
+path = "./slices/game.slice"
+alias = "@game"
+precedence = 50
+role = "baseline"
+projects = ["~/code/game"]
+```
+
+Its always-loaded cards then reach only sessions whose working directory is one of these directories or
+inside one (`~` expands; a relative path is read against the workspace). Elsewhere they stay searchable
+and readable, and an always-loaded extension of a standing card from another slice is listed by summary.
+The working directory is the process's (`mindslice boot` and `mindslice mcp` take the one they run
+in); a host whose hooks or server run elsewhere passes the session's as `Workspace(root, cwd=...)`. A card
+that replaces a bound card, such as an overlay edit not yet baked, is bound like it; a new always-loaded
+card in `@overlay` reaches every session until it is baked into the bound slice. Bake, rollback and
+restore keep the binding; `status` shows it under the mount. Changes to bound cards are staged for
+approval wherever the session runs.
 
 Because they shape every session, changes to them wait for the user. `write()` stages a change to the
 always-loaded context by default (`stage=None`) and says why in `requires_approval`: creating or

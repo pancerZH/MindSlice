@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+from dataclasses import replace
 
-from mindslice import FrontmatterError
+from mindslice import FrontmatterError, MountError, Workspace
+from mindslice.storage.config import MountTable, load_mounts, save_mounts
 from mindslice.model.card import parse_card
 from mindslice.operations.boot import render_markdown
 from mindslice.interfaces.mcp_server import EMPTY_WORKSPACE_HINT, INSTRUCTIONS, MCPServer, startup_complete_line
@@ -165,6 +168,101 @@ class ProtectionTests(AlwaysLoadedCase):
         res = self.ws.write("prefs/lang", summary="Reply in Chinese.", load="always", stage=False)
         self.assertFalse(res["staged"])  # a human at the API or CLI may approve inline
         self.assertEqual(self.boot_addresses(), ["@persona/tone", "@overlay/prefs/lang"])
+
+
+class ProjectScopeTests(AlwaysLoadedCase):
+    """A slice mount bound to project directories (``projects`` in mounts.toml): its always-loaded cards
+    reach only sessions inside them."""
+
+    def setUp(self):
+        super().setUp()
+        self.proj = self.tmp / "work" / "proj"
+        (self.proj / "src").mkdir(parents=True)
+        (self.tmp / "work" / "proj-other").mkdir()
+        self.mount_slice("game", {
+            "rules": always_card("Game rules", "Judge evolved solutions by fitness only.", ["No traps."]),
+        }, "@game", 50, "baseline")
+        self.bind("@game", str(self.proj))
+
+    def bind(self, alias, *projects):
+        table = load_mounts(self.root)
+        save_mounts(self.root, MountTable(table.overlay, [replace(m, projects=tuple(projects)) if m.alias == alias
+                                                          else m for m in table.mounts]))
+
+    def boot_in(self, cwd) -> list[str]:
+        self.ws.cwd = cwd
+        return self.boot_addresses()
+
+    def test_cards_load_only_inside_the_project(self):
+        self.assertEqual(self.boot_in(self.proj), ["@persona/tone", "@game/rules"])
+        self.assertEqual(self.boot_in(self.proj / "src"), ["@persona/tone", "@game/rules"])
+        self.assertEqual(self.boot_in(self.tmp / "work" / "proj-other"), ["@persona/tone"], "a prefix is not a parent")
+        self.assertEqual(self.boot_in(self.tmp), ["@persona/tone"])
+        self.assertEqual(self.ws.read("@game/rules")["load"], "always", "still readable everywhere")
+        self.ws.cwd = self.tmp
+        self.assertEqual([c["address"] for c in self.ws.manifest()["always_loaded"]], ["@persona/tone"])
+        with Workspace(self.root, cwd=self.proj / "src") as ws:
+            self.assertEqual([c["address"] for c in ws.boot()["cards"]], ["@persona/tone", "@game/rules"])
+
+    def test_the_process_directory_is_the_default(self):
+        with contextlib.chdir(self.tmp):
+            code, out, _ = run_cli("-w", str(self.root), "boot")
+        self.assertEqual(code, 0)
+        self.assertNotIn("Game rules", out)
+        with contextlib.chdir(self.proj):
+            code, out, _ = run_cli("-w", str(self.root), "boot")
+        self.assertIn("## Game rules (@game/rules)", out)
+
+    def test_mount_table_keeps_the_binding(self):
+        self.assertIn(f'projects = ["{self.proj}"]', (self.root / "mounts.toml").read_text())
+        mounts = {m["alias"]: m for m in self.ws.status()["mounts"]}
+        self.assertEqual(mounts["@game"]["projects"], [str(self.proj)])
+        self.assertNotIn("projects", mounts["@persona"])
+        self.ws.write("game/extra", summary="Extra rule.", stage=False)
+        before = self.ws.table().get("@game").root
+        self.ws.bake("@game", prefix="game/")
+        self.assertNotEqual(self.ws.table().get("@game").root, before)
+        self.assertEqual(self.ws.table().get("@game").projects, (str(self.proj),), "bake keeps the binding")
+        self.ws.write("game/more", summary="More rules.", stage=False)
+        plan = self.ws.plan_bake({"game/more": "@game"})
+        self.assertTrue(plan["ready"], plan["blockers"])
+        before = self.ws.table().get("@game").root
+        self.ws.bake(plan=plan)
+        self.assertNotEqual(self.ws.table().get("@game").root, before)
+        self.assertEqual(self.ws.table().get("@game").projects, (str(self.proj),), "a workspace bake keeps it too")
+        for bad, message in (('projects = "x"', "list of directory paths"), ('projects = [""]', "list of directory paths")):
+            text = (self.root / "mounts.toml").read_text()
+            (self.root / "mounts.toml").write_text(text.replace(f'projects = ["{self.proj}"]', bad))
+            with self.assertRaisesRegex(MountError, message):
+                load_mounts(self.root)
+            (self.root / "mounts.toml").write_text(text)
+        text = (self.root / "mounts.toml").read_text()
+        (self.root / "mounts.toml").write_text(text.replace('role = "runtime"', 'role = "runtime"\nprojects = ["/x"]', 1))
+        with self.assertRaisesRegex(MountError, "not the overlay"):
+            load_mounts(self.root)
+
+    def test_an_unbaked_edit_keeps_the_binding_and_stays_gated(self):
+        self.ws.cwd = self.tmp
+        res = self.ws.write("rules", op="append", content="- Describe, do not judge.")
+        self.assertTrue(res["staged"], "a bound card is standing memory wherever the session runs")
+        self.ws.apply()
+        self.assertEqual(self.boot_in(self.tmp), ["@persona/tone"], "the overlay copy is bound like the card it replaces")
+        self.ws.cwd = self.proj
+        card = self.ws.boot()["cards"][1]
+        self.assertEqual((card["address"], card["redirected_from"]), ("@overlay/rules", "@game/rules"))
+        self.assertIn("Describe, do not judge", card["body"])
+
+    def test_a_bound_extension_of_a_standing_card_is_listed_elsewhere(self):
+        self.mount_slice("game-ext", {
+            "emoji": always_card("Emoji in game", "Mira may use emoji in the game.", extends=["@persona/tone"]),
+        }, "@gamex", 50, "baseline")
+        self.bind("@gamex", str(self.proj))
+        self.ws.cwd = self.proj
+        tone = self.ws.boot()["cards"][0]
+        self.assertNotIn("listed_only", tone["extensions"][0])
+        self.ws.cwd = self.tmp
+        [tone] = self.ws.boot()["cards"]
+        self.assertEqual(tone["extensions"][0]["listed_only"], True)
 
 
 class MCPAlwaysLoadedTests(AlwaysLoadedCase):

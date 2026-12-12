@@ -50,7 +50,8 @@ def rollback(ws, alias, path=None, *, dry_run=False, revision=None):
                for p in (table.overlay.root, ws.staging.root, ws.cache_dir, ws.history.root)):
             raise RecoveryError('rollback target must be a slice directory, not live or internal workspace storage')
         target_files = inventory(target)
-        replacement = Mount(alias, portable_path(ws.root, target), current.precedence, current.role, 'slice', target)
+        replacement = Mount(alias, portable_path(ws.root, target), current.precedence, current.role, 'slice', target,
+                            current.projects)
         projected = MountTable(table.overlay, [replacement if m.alias == alias else m for m in table.mounts])
         before = _issues(ws, table)
         after = _issues(ws, projected)

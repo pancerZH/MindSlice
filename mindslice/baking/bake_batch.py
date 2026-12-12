@@ -487,7 +487,7 @@ def execute(ws: "Workspace", reviewed: dict) -> dict:
                 finally:
                     shutil.rmtree(sibling, ignore_errors=True)
             new_mounts = {a: Mount(a, portable_path(ws.root, output), m.precedence if m else 50,
-                                   m.role if m else "baseline", "slice", output)
+                                   m.role if m else "baseline", "slice", output, m.projects if m else ())
                           for a, (_, _, output, m) in prepared.items()}
             mounts = [new_mounts.pop(m.alias, m) for m in table.mounts] + list(new_mounts.values())
             actions = [file_action(ws.root / MOUNTS_FILE, dump_mounts(MountTable(table.overlay, mounts)))]

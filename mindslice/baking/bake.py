@@ -353,9 +353,9 @@ def bake(
             shutil.rmtree(tmp_root, ignore_errors=True)
         validation = validate_slice_dir(output, ws)
 
-        # The new folder takes over the mount: same alias, precedence and role; the old folder is untouched.
+        # The new folder takes over the mount: same alias, precedence, role and projects; the old folder is untouched.
         new_mount = Mount(alias, portable_path(ws.root, output), mount.precedence if mount else 50,
-                          mount.role if mount else "baseline", "slice", output)
+                          mount.role if mount else "baseline", "slice", output, mount.projects if mount else ())
         mounts = [new_mount if m.alias == alias else m for m in table.mounts] if mount else [*table.mounts, new_mount]
         actions = [file_action(ws.root / MOUNTS_FILE, dump_mounts(MountTable(overlay, mounts)))]
         events = []

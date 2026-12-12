@@ -46,7 +46,7 @@ def status(ws: "Workspace") -> dict[str, Any]:
                 "alias": mount.alias, "path": mount.path, "precedence": mount.precedence, "role": mount.role,
                 "kind": mount.kind, "card_count": ws.index.folder_counts(mount.alias)[2],
                 "missing": not mount.root.is_dir(), "dirty": bool(changes.get(mount.alias)),
-            })
+            } | ({"projects": list(mount.projects)} if mount.projects else {}))
             cards = changes.get(mount.alias, [])
             if cards:
                 dirty.append({"alias": mount.alias, "cards": cards, "summary": {
@@ -95,6 +95,8 @@ def render_status(result: dict[str, Any]) -> str:
         suffix = f" [{', '.join(flags)}]" if flags else ""
         lines.append(f"  {mount['alias']}  {mount['path']}  precedence={mount['precedence']} "
                      f"role={mount['role']}  cards={mount['card_count']}{suffix}")
+        if mount.get("projects"):
+            lines.append(f"    always-loaded only in: {', '.join(mount['projects'])}")
     pending = result["pending_review"]
     counts = pending["summary"]
     lines += ["", f"Pending review ({counts['total']}): "

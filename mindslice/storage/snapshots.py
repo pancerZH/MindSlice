@@ -235,7 +235,8 @@ def restore(source, destination):
         mounts = []
         for entry in metadata['mounts']:
             rel = relocated(entry['stored'])
-            mounts.append(Mount(entry['alias'], './' + rel, entry['precedence'], entry['role'], entry['kind'], temporary / rel))
+            mounts.append(Mount(entry['alias'], './' + rel, entry['precedence'], entry['role'], entry['kind'], temporary / rel,
+                                tuple(entry.get('projects', ()))))
         overlays = [m for m in mounts if m.kind == 'overlay']
         if len(overlays) != 1 or any(m.kind not in ('overlay', 'slice') for m in mounts):
             raise RecoveryError('backup needs exactly one overlay')
