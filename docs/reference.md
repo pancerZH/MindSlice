@@ -489,7 +489,7 @@ log in to the host can run them there.
 
 The engine on the host is started through a login shell (`sh -lc`), so a `mindslice` installed for that
 user (pipx, `~/.local/bin`) is found; name another with `?engine=/path/to/mindslice`. It must be a
-release that understands `--cwd` (0.2.14 or later). The URL path is the workspace on the host
+release that understands `--cwd` (`mindslice --help` lists it). The URL path is the workspace on the host
 (`/~/...` is relative to the home directory; percent-escape spaces).
 
 ## Search, ranking & multilingual text
