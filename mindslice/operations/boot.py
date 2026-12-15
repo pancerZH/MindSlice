@@ -17,7 +17,8 @@ user's approval by default (``write(stage=None)``), and ``apply()`` is that appr
 
 A slice mount can be bound to project directories (``projects`` in ``mounts.toml``): its
 always-loaded cards then reach only sessions whose working directory (``Workspace.cwd``, else the
-process's) lies inside one of them. A card that replaces one of them, such as an overlay edit not
+process's) lies inside one of them. A Windows path (a session on another machine using this workspace over
+SSH) is matched in Windows syntax against the Windows paths among them. A card that replaces one of them, such as an overlay edit not
 yet baked, keeps that binding. Elsewhere the card stays searchable and readable, and an extension of
 a standing card is listed by summary. The footprint still covers every always-loaded card, bound
 or not, so writes to them are staged wherever the session runs.
@@ -33,6 +34,7 @@ from typing import TYPE_CHECKING, Any, Iterable
 from ..retrieval import query
 from ..model.addressing import format_address, resolve_ref
 from ..model.card import LOAD_ALWAYS, parse_card
+from ..storage.config import is_foreign_path
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..storage.config import MountTable
@@ -59,7 +61,10 @@ def _listed(c: dict[str, Any]) -> dict[str, Any]:
 
 
 def session_dir(ws: "Workspace") -> str:
-    """The directory that decides which project-bound cards a session loads."""
+    """The directory that decides which project-bound cards a session loads. A Windows path given on a POSIX
+    host (a remote session's directory) is kept as written."""
+    if ws.cwd is not None and is_foreign_path(str(ws.cwd)):
+        return str(ws.cwd)
     return os.path.abspath(ws.cwd if ws.cwd is not None else os.getcwd())
 
 

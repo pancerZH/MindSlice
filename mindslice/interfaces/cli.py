@@ -16,7 +16,7 @@ from .cli_addressing import reference as cli_reference
 from ..errors import ApplyConflictError, MindSliceError
 from ..operations.status import render_status
 from ..workspace import Workspace
-from . import render
+from . import remote, render
 
 
 def _follow(value: str | None) -> bool | list[str]:
@@ -71,7 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
     # Global options are accepted before or after the subcommand.
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("-w", "--workspace", default=argparse.SUPPRESS,
-                        help="workspace root (default: $MINDSLICE_WORKSPACE or nearest dir with mounts.toml)")
+                        help="workspace root, or ssh://[user@]host[:port]/path for one on another machine "
+                             "(default: $MINDSLICE_WORKSPACE or nearest dir with mounts.toml)")
+    common.add_argument("--cwd", default=argparse.SUPPRESS, metavar="DIR",
+                        help="the session's working directory, which decides the always-loaded cards of slices bound "
+                             "to projects (default: this process's directory)")
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
                         help="structured JSON output instead of human-readable text (errors too, on stderr)")
     common.add_argument("--compact", action="store_true", default=argparse.SUPPRESS,
@@ -222,20 +226,29 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _root(args: argparse.Namespace) -> str | None:
+    return args.workspace or os.environ.get("MINDSLICE_WORKSPACE") or None
+
+
 def _open(args: argparse.Namespace) -> Workspace:
-    root = args.workspace or os.environ.get("MINDSLICE_WORKSPACE")
-    return Workspace(root) if root else Workspace.discover()
+    root = _root(args)
+    return Workspace(root, cwd=args.cwd) if root else Workspace.discover(cwd=args.cwd)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     from .mcp_server import ensure_utf8_stdio
 
     ensure_utf8_stdio()  # output is UTF-8 (CJK-safe) regardless of the console locale
+    argv = list(sys.argv[1:] if argv is None else argv)
     args = build_parser().parse_args(argv)
     args.workspace = getattr(args, "workspace", None)
+    args.cwd = getattr(args, "cwd", None)
     args.compact = getattr(args, "compact", False)
     args.json = getattr(args, "json", False) or args.compact
     try:
+        if remote.is_remote(_root(args)):
+            return remote.run(_root(args), argv, args.command, has_cwd=args.cwd is not None,
+                              content_file=getattr(args, "content_file", None), also=getattr(args, "also", None))
         if args.command == "init":
             target = Path(args.workspace or args.path)
             with Workspace.init(target) as ws:

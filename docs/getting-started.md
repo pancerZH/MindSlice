@@ -64,7 +64,8 @@ export MINDSLICE_WORKSPACE=~/mindslice
 ```
 
 For an existing workspace, set `MINDSLICE_WORKSPACE` to its path (or use `mindslice -w /path/to/workspace`);
-no initialization is needed. Connect that workspace directly rather than mounting its root into another one.
+no initialization is needed. A workspace on another machine is named as `ssh://user@host/path/to/workspace`
+([reference](reference.md#a-workspace-on-another-machine)). Connect that workspace directly rather than mounting its root into another one.
 
 - **Mount Markdown as is:** `mindslice mount ~/notes`. Plain Markdown and YAML-frontmatter notes
   are indexed read-only without conversion. You can mount several folders.

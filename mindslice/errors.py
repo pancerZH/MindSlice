@@ -102,3 +102,10 @@ class RecoveryError(MindSliceError):
     """Recovery or backup cannot proceed without changing its reviewed scope."""
 
     code = "recovery_error"
+
+
+class RemoteWorkspaceError(MindSliceError):
+    """A workspace given as ``ssh://`` cannot serve this command from here (bad URL, or a command that runs only
+    on the host that holds the workspace)."""
+
+    code = "remote_workspace"

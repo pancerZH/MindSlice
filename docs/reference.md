@@ -411,7 +411,10 @@ Its always-loaded cards then reach only sessions whose working directory is one 
 inside one (`~` expands; a relative path is read against the workspace). Elsewhere they stay searchable
 and readable, and an always-loaded extension of a standing card from another slice is listed by summary.
 The working directory is the process's (`mindslice boot` and `mindslice mcp` take the one they run
-in); a host whose hooks or server run elsewhere passes the session's as `Workspace(root, cwd=...)`. A card
+in); a host whose hooks or server run elsewhere passes the session's as `--cwd DIR` or
+`Workspace(root, cwd=...)`. A Windows path such as `C:\code\game` may be listed too: sessions on a
+Windows machine that use the workspace over SSH ([another machine](#a-workspace-on-another-machine))
+send their directory in that form, and it is compared in Windows syntax (case and separators ignored). A card
 that replaces a bound card, such as an overlay edit not yet baked, is bound like it; a new always-loaded
 card in `@overlay` reaches every session until it is baked into the bound slice. Bake, rollback and
 restore keep the binding; `status` shows it under the mount. Changes to bound cards are staged for
@@ -456,6 +459,38 @@ What the server adds to the four primitives:
   `search`, since `manifest` pages with `limit`. `write` accepts only its schema's names.
 - **Connection record.** `.cache/mcp-clients.json` (see `doctor` above). It lives in the disposable
   cache, is written at most once per tool per connection, and never fails a request.
+
+## A workspace on another machine
+
+A workspace is opened only on the machine that holds it: its lock (`flock`) does not cross machines and
+its SQLite index is not safe on a network file system, so do not put it on sshfs, SMB or a synced
+folder. Another machine uses it by naming it as an SSH URL wherever a workspace path goes (`-w` or
+`MINDSLICE_WORKSPACE`):
+
+```bash
+mindslice -w ssh://me@server/home/me/mindslice mcp       # MCP server for an agent on this machine
+mindslice -w ssh://me@server/home/me/mindslice boot      # startup payload for a session-start hook
+mindslice -w ssh://me@server:2222/~/mindslice search "token expiration"
+```
+
+The command runs on the host through the system `ssh` client, which must log in without a prompt
+(a key, `BatchMode=yes`); host aliases and options in `~/.ssh/config` apply. Its output, errors and exit
+code come back unchanged; 255 means ssh itself failed. On the way, `-w` becomes the path on the host
+and `--cwd` this machine's working directory, unless the command gives `--cwd`, so project-bound
+always-loaded cards follow the session ([projects](#always-loaded-cards)). A local file named by
+`write --content-file` or `--also` travels on stdin (one of them per call). Paths in other arguments,
+such as `validate SLICE_PATH`, are read on the host.
+
+Reads and writes work as on the host, under its lock, alongside its own sessions. Commands that approve
+staged changes or change what is mounted or kept (`apply`, `discard`, `review`, `bake`, `mount`,
+`unmount`, `rollback`, `gc`, `backup`, `restore`, `init`) are refused with `remote_workspace` before
+connecting: run them on the host. This is a convention of the client, not access control: anyone who can
+log in to the host can run them there.
+
+The engine on the host is started through a login shell (`sh -lc`), so a `mindslice` installed for that
+user (pipx, `~/.local/bin`) is found; name another with `?engine=/path/to/mindslice`. It must be a
+release that understands `--cwd` (0.2.14 or later). The URL path is the workspace on the host
+(`/~/...` is relative to the home directory; percent-escape spaces).
 
 ## Search, ranking & multilingual text
 

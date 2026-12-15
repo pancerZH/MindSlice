@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ntpath
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,11 +48,13 @@ class Mount:
         """True when a session in ``cwd`` loads this mount's always-loaded cards."""
         if not self.projects:
             return True
-        here = _canonical(cwd)
+        here = _directory_key(str(cwd))
         for project in self.projects:
-            root = _canonical(_resolve_root(workspace, project))
+            root = _directory_key(project, workspace)
+            if root[0] is not here[0]:  # a Windows path never lies inside a POSIX one, nor the reverse
+                continue
             try:
-                if os.path.commonpath([root, here]) == root:
+                if root[0].commonpath([root[1], here[1]]) == root[1]:
                     return True
             except ValueError:  # different drives
                 continue
@@ -88,6 +92,23 @@ def _resolve_root(workspace: Path, path: str) -> Path:
 
 def _canonical(path: str | os.PathLike[str]) -> str:
     return os.path.normcase(os.path.realpath(os.path.expanduser(path)))
+
+
+_WINDOWS_ABSOLUTE = re.compile(r"[A-Za-z]:[\\/]|\\\\[^\\]")
+
+
+def is_foreign_path(path: str) -> bool:
+    """True for an absolute Windows path (``C:\\...``, ``\\\\server\\share``) seen on a POSIX host, such as
+    the working directory of a session on a Windows machine that uses this workspace remotely."""
+    return os.name != "nt" and bool(_WINDOWS_ABSOLUTE.match(path))
+
+
+def _directory_key(path: str, workspace: Path | None = None) -> tuple[Any, str]:
+    """``(path module, comparable form)`` of a session or project directory. A Windows path on a POSIX host
+    is compared in Windows syntax (case and separators ignored) without touching the file system."""
+    if is_foreign_path(path):
+        return ntpath, ntpath.normcase(ntpath.normpath(path))
+    return os.path, _canonical(_resolve_root(workspace, path) if workspace is not None else path)
 
 
 def _int(value: Any, what: str) -> int:

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import tomllib
+import unittest
 from dataclasses import replace
 
 from mindslice import FrontmatterError, MountError, Workspace
@@ -205,6 +207,22 @@ class ProjectScopeTests(AlwaysLoadedCase):
         self.assertEqual([c["address"] for c in self.ws.manifest()["always_loaded"]], ["@persona/tone"])
         with Workspace(self.root, cwd=self.proj / "src") as ws:
             self.assertEqual([c["address"] for c in ws.boot()["cards"]], ["@persona/tone", "@game/rules"])
+
+    @unittest.skipIf(os.name == "nt", "a Windows host compares Windows paths natively")
+    def test_a_windows_session_matches_windows_projects(self):
+        """A session on a Windows machine using this workspace over SSH sends a Windows directory: it is
+        matched in Windows syntax (case and separators ignored) against the Windows paths in ``projects``."""
+        self.bind("@game", str(self.proj), "C:\\Users\\me\\proj", "\\\\nas\\share\\game")
+        for cwd in ("C:\\Users\\me\\proj", "c:/users/ME/proj/src/", "\\\\NAS\\share\\game\\x"):
+            self.assertEqual(self.boot_in(cwd), ["@persona/tone", "@game/rules"], cwd)
+        for cwd in ("C:\\Users\\me\\proj-other", "D:\\Users\\me\\proj", "C:\\Users", "/Users/me/proj"):
+            self.assertEqual(self.boot_in(cwd), ["@persona/tone"], cwd)
+        self.assertEqual(self.boot_in(self.proj / "src"), ["@persona/tone", "@game/rules"], "POSIX paths still match")
+        code, out, _ = run_cli("-w", str(self.root), "--cwd", "C:\\Users\\me\\proj", "boot")
+        self.assertEqual(code, 0)
+        self.assertIn("## Game rules (@game/rules)", out)
+        code, out, _ = run_cli("-w", str(self.root), "boot", "--cwd", str(self.tmp))
+        self.assertNotIn("Game rules", out)
 
     def test_the_process_directory_is_the_default(self):
         with contextlib.chdir(self.tmp):
