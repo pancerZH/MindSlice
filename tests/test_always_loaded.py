@@ -333,6 +333,7 @@ class MCPAlwaysLoadedTests(AlwaysLoadedCase):
         self.assertIn("the card of the subject it is about", INSTRUCTIONS)
         self.assertIn("Do not copy state its source reports on demand", INSTRUCTIONS)
         self.assertIn("Before proposing a design or change, search for earlier decisions on it.", INSTRUCTIONS)
+        self.assertIn("moving detail blocks losslessly to linked detail cards", INSTRUCTIONS)
         self.assertNotIn("prefer append", INSTRUCTIONS)
         self.server.handle({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}})
         self.ws.write("prefs/lang", summary="Reply in Chinese.", load="always", stage=False)
